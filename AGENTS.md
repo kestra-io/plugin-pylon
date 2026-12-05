@@ -2,9 +2,10 @@
 
 ## What
 
-- Provides plugin components under `io.kestra.plugin.pylon` and `io.kestra.plugin.pylon.issue`.
+- Provides plugin components under `io.kestra.plugin.pylon`, `io.kestra.plugin.pylon.issue` and
+  `io.kestra.plugin.pylon.user`.
 - Manages Pylon support issues (tickets): list, get, create, update, reply, add an internal note, and react to
-  new or updated issues via a polling trigger.
+  new or updated issues via a polling trigger. Fetches Pylon users by ID.
 
 ## Why
 
@@ -25,6 +26,7 @@ Single-module plugin. Source packages under `io.kestra.plugin`:
 - `pylon` — `AbstractPylon` (connection properties + shared HTTP helper) and `PylonClient` (bearer-token auth,
   `data`-envelope unwrapping, `/issues` cursor pagination, non-2xx error mapping).
 - `pylon.issue` — ticket management tasks and the polling trigger.
+- `pylon.user` — Pylon user lookup.
 
 Infrastructure dependencies: none — Pylon is a hosted SaaS with no self-hosted mode; tests use WireMock.
 
@@ -40,6 +42,7 @@ Infrastructure dependencies: none — Pylon is a hosted SaaS with no self-hosted
 - `io.kestra.plugin.pylon.issue.Reply` — `POST /issues/{id}/reply`.
 - `io.kestra.plugin.pylon.issue.AddNote` — `POST /issues/{id}/note`.
 - `io.kestra.plugin.pylon.issue.Trigger` — polling trigger, watermark dedup on `updated_at` via namespace KV store.
+- `io.kestra.plugin.pylon.user.Get` — `GET /users/{id}`.
 
 ### Project Structure
 
@@ -48,15 +51,17 @@ plugin-pylon/
 ├── src/main/java/io/kestra/plugin/pylon/
 │   ├── AbstractPylon.java
 │   ├── PylonClient.java
-│   └── issue/
-│       ├── List.java
-│       ├── Get.java
-│       ├── Create.java
-│       ├── Update.java
-│       ├── Reply.java
-│       ├── AddNote.java
-│       └── Trigger.java
-├── src/test/java/io/kestra/plugin/pylon/issue/
+│   ├── issue/
+│   │   ├── List.java
+│   │   ├── Get.java
+│   │   ├── Create.java
+│   │   ├── Update.java
+│   │   ├── Reply.java
+│   │   ├── AddNote.java
+│   │   └── Trigger.java
+│   └── user/
+│       └── Get.java
+├── src/test/java/io/kestra/plugin/pylon/{issue,user}/
 ├── build.gradle
 └── README.md
 ```

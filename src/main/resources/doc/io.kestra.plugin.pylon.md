@@ -47,6 +47,10 @@ it without repeating it in each flow.
 - `Reply` — posts a customer-facing reply on an existing message thread.
 - `AddNote` — posts an internal note, not visible to the requester.
 
+### Users (`io.kestra.plugin.pylon.user`)
+
+- `Get` — fetches a single Pylon user by ID, for example to resolve an issue's assignee into a name and email.
+
 ## Triggers
 
 `issue.Trigger` polls `GET /issues` at the configured `interval` and fires one execution per poll carrying every

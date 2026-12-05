@@ -1,0 +1,8 @@
+group: io.kestra.plugin.pylon.user
+name: "pylon-user"
+title: "Pylon Users"
+description: "Tasks for fetching Pylon users (the agents and admins of your Pylon workspace)."
+body: "Fetch a Pylon user by ID, for example to resolve an issue's assignee into a name and email."
+videos: []
+createdBy: "Kestra Core Team"
+managedBy: "Kestra Core Team"
