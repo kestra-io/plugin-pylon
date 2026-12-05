@@ -19,6 +19,11 @@ it without repeating it in each flow.
 
 - **`GET /issues` requires a bounded time range.** `startTime`/`endTime` (RFC3339) must not span more than 365 days;
   `issue.List` defaults to the last 24 hours if left unset.
+- **`issue.Search` sends `filter` to Pylon as-is.** The filter tree (`field`/`operator`/`value(s)`, `and`/`or`/`not`
+  with `subfilters`, at most 5 levels deep) is not modelled as typed properties, so Pylon validates it: an invalid
+  filter fails the task with Pylon's message, the JSONPath of the problem in the filter, and Pylon's suggested
+  correction. Each field accepts its own operators — for example, `created_at` takes `time_is_after`,
+  `time_is_before` and `time_range`, and an issue is excluded by `number` with `not_in`.
 - **Replying requires an existing message ID.** `issue.Reply`'s `messageId` must be the top-level `id` of an
   existing customer-visible message on the issue (from Pylon's `GET /issues/{id}/messages` endpoint, not implemented
   by this plugin) — it selects which conversation/thread the reply is delivered on and, for email, the reply-chain
@@ -40,6 +45,9 @@ it without repeating it in each flow.
 
 - `List` — lists issues in a time range (`startTime`/`endTime`, defaults to the last 24 hours) with cursor
   pagination and `fetchType` support (`FETCH`, `FETCH_ONE`, `STORE`, `NONE`; defaults to `STORE`).
+- `Search` — finds issues matching a Pylon `filter` (account, state, tags, custom fields, …) and/or a fuzzy
+  `searchText` via `POST /issues/search`, with optional `sortBy`/`sortOrder`, cursor pagination and the same
+  `fetchType` support as `List`. No time range is required.
 - `Get` — fetches a single issue by ID or issue number.
 - `Create` — creates an issue and its first message; `title` and `bodyHtml` are required, and either `accountId` or
   `requesterEmail` must identify the customer.

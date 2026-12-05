@@ -29,10 +29,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /**
  * Wraps a Kestra {@link HttpClient} with Pylon's bearer-token auth, `data`-envelope unwrapping,
- * cursor pagination over {@code /issues}, and non-2xx error mapping. Shared by every task (via
+ * cursor pagination over {@code GET /issues} and {@code POST /issues/search}, and non-2xx error mapping. Shared by every task (via
  * {@link AbstractPylon}) and the polling trigger (which cannot extend {@code Task} and therefore
  * builds one directly) so the HTTP/error-handling logic lives in exactly one place.
  */
@@ -46,6 +47,7 @@ public final class PylonClient implements Closeable {
     private static final int MAX_PAGES = 1000;
     private static final Duration HTTP_CONNECT_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration HTTP_READ_IDLE_TIMEOUT = Duration.ofSeconds(30);
+    private static final String INVALID_FILTER_CODE = "invalid_filter";
 
     private final RunContext runContext;
     private final HttpClient httpClient;
@@ -102,18 +104,9 @@ public final class PylonClient implements Closeable {
 
     /** Streams each `/issues` page to {@code consumer} instead of buffering the whole result set. */
     public void walkIssues(Instant startTime, Instant endTime, int limit, String action, Consumer<List<Map<String, Object>>> consumer) throws Exception {
-        String cursor = null;
-        for (var page = 0; page < MAX_PAGES; page++) {
-            var result = listPage("/issues", issuesQuery(startTime, endTime, limit, cursor), action);
-            consumer.accept(result.data());
-            if (!result.hasNextPage() || result.cursor() == null || result.cursor().equals(cursor)) {
-                return;
-            }
-            cursor = result.cursor();
-        }
-        runContext.logger().warn(
-            "Pylon issue pagination stopped after {} pages (safety cap) while trying to {} — narrow the time range if more issues are expected.",
-            MAX_PAGES, action
+        walkPages(
+            cursor -> listPage("/issues", issuesQuery(startTime, endTime, limit, cursor), action),
+            action, "narrow the time range", consumer
         );
     }
 
@@ -122,9 +115,51 @@ public final class PylonClient implements Closeable {
         return listPage("/issues", issuesQuery(startTime, endTime, limit, null), action);
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * Streams each `POST /issues/search` page to {@code consumer}. Unlike `GET /issues`, the cursor travels
+     * in the request body, and Pylon requires the rest of the body (filter, sort, limit) to be resent
+     * unchanged with every page — so {@code searchBody} is copied as-is and only {@code cursor} is added.
+     */
+    public void walkSearch(Map<String, Object> searchBody, String action, Consumer<List<Map<String, Object>>> consumer) throws Exception {
+        walkPages(cursor -> searchPage(searchBody, cursor, action), action, "narrow the filter", consumer);
+    }
+
+    /** A single page of `POST /issues/search`, without walking subsequent cursors. */
+    public ListPage firstSearchPage(Map<String, Object> searchBody, String action) throws Exception {
+        return searchPage(searchBody, null, action);
+    }
+
+    private void walkPages(PageFetcher fetcher, String action, String narrowHint, Consumer<List<Map<String, Object>>> consumer) throws Exception {
+        String cursor = null;
+        for (var page = 0; page < MAX_PAGES; page++) {
+            var result = fetcher.fetch(cursor);
+            consumer.accept(result.data());
+            if (!result.hasNextPage() || result.cursor() == null || result.cursor().equals(cursor)) {
+                return;
+            }
+            cursor = result.cursor();
+        }
+        runContext.logger().warn(
+            "Pylon issue pagination stopped after {} pages (safety cap) while trying to {} — {} if more issues are expected.",
+            MAX_PAGES, action, narrowHint
+        );
+    }
+
+    private ListPage searchPage(Map<String, Object> searchBody, String cursor, String action) throws Exception {
+        var body = new LinkedHashMap<>(searchBody);
+        if (cursor != null) {
+            body.put("cursor", cursor);
+        }
+        return parsePage(raw("POST", "/issues/search", null, body, action).getBody());
+    }
+
     private ListPage listPage(String path, Map<String, Object> query, String action) throws Exception {
-        var body = raw("GET", path, query, null, action).getBody();
+        return parsePage(raw("GET", path, query, null, action).getBody());
+    }
+
+    /** Parses a `{data: [...], pagination: {cursor, has_next_page}}` envelope; a missing `pagination` means last page. */
+    @SuppressWarnings("unchecked")
+    private ListPage parsePage(String body) throws Exception {
         if (body == null || body.isBlank()) {
             return new ListPage(List.of(), null, false);
         }
@@ -225,13 +260,17 @@ public final class PylonClient implements Closeable {
     }
 
     private IllegalStateException mapError(HttpClientResponseException e, int status, String action) {
-        var message = errorMessage(rawBody(e));
+        var body = rawBody(e);
+        var envelope = parseErrorEnvelope(body);
+        var message = errorMessage(body, envelope);
 
         var hint = switch (status) {
             case 401, 403 ->
                 " Check that 'apiToken' is a valid, non-revoked API token created by a Pylon Admin user.";
             case 429 -> " Pylon rate limit exceeded — reduce call frequency or the trigger's polling interval.";
-            default -> "";
+            default -> envelope != null && INVALID_FILTER_CODE.equals(envelope.getCode())
+                ? " Check 'filter' against Pylon's issue search filter reference."
+                : "";
         };
 
         return new IllegalStateException("Failed to " + action + ": HTTP " + status + " - " + message + hint, e);
@@ -246,15 +285,27 @@ public final class PylonClient implements Closeable {
         };
     }
 
-    private String errorMessage(String body) {
-        if (!body.isBlank()) {
-            try {
-                var envelope = MAPPER.readValue(body, ErrorEnvelope.class);
-                if (envelope.getErrors() != null && !envelope.getErrors().isEmpty()) {
-                    return String.join("; ", envelope.getErrors());
-                }
-            } catch (Exception parseFailure) {
-                // Body wasn't a JSON error envelope; fall through to using the raw body below.
+    private ErrorEnvelope parseErrorEnvelope(String body) {
+        if (body.isBlank()) {
+            return null;
+        }
+        try {
+            return MAPPER.readValue(body, ErrorEnvelope.class);
+        } catch (Exception parseFailure) {
+            // Body wasn't a JSON error envelope; callers fall back to the raw body.
+            return null;
+        }
+    }
+
+    private String errorMessage(String body, ErrorEnvelope envelope) {
+        if (envelope != null) {
+            // `filter_errors` carries the same messages as `errors`, plus where in the filter each problem
+            // is and Pylon's closest valid suggestion — prefer it so the user can locate the mistake.
+            if (envelope.getFilterErrors() != null && !envelope.getFilterErrors().isEmpty()) {
+                return envelope.getFilterErrors().stream().map(FilterError::describe).collect(Collectors.joining("; "));
+            }
+            if (envelope.getErrors() != null && !envelope.getErrors().isEmpty()) {
+                return String.join("; ", envelope.getErrors());
             }
         }
         return body.isBlank() ? "empty response from Pylon API" : body;
@@ -309,9 +360,42 @@ public final class PylonClient implements Closeable {
     @JsonIgnoreProperties(ignoreUnknown = true)
     private static class ErrorEnvelope {
         private List<String> errors;
+        private String code;
         @JsonProperty("exists_id")
         private String existsId;
         @JsonProperty("request_id")
         private String requestId;
+        @JsonProperty("filter_errors")
+        private List<FilterError> filterErrors;
+    }
+
+    /** One entry of `filter_errors`, returned with `code: invalid_filter` on HTTP 400. */
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private static class FilterError {
+        private String code;
+        private String path;
+        private String message;
+        private String field;
+        private String operator;
+        private String suggestion;
+
+        String describe() {
+            var description = new StringBuilder(message != null ? message : String.valueOf(code));
+            if (path != null) {
+                description.append(" (at ").append(path).append(")");
+            }
+            if (suggestion != null && !suggestion.isBlank()) {
+                description.append(" — suggestion: '").append(suggestion).append("'");
+            }
+            return description.toString();
+        }
+    }
+
+    @FunctionalInterface
+    private interface PageFetcher {
+        ListPage fetch(String cursor) throws Exception;
     }
 }
