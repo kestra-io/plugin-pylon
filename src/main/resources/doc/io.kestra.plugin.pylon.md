@@ -1,6 +1,6 @@
 # How to use the Pylon plugin
 
-Manage Pylon support issues (tickets) from a Kestra flow, backed by the [Pylon REST API](https://docs.usepylon.com/pylon-docs/developer/api).
+Manage Pylon support issues (tickets) and look up Pylon users from a Kestra flow, backed by the [Pylon REST API](https://docs.usepylon.com/pylon-docs/developer/api).
 
 ## Authentication
 

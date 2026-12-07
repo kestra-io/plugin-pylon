@@ -26,37 +26,49 @@ import java.util.Map;
 @NoArgsConstructor
 @Schema(
     title = "Get a Pylon user",
-    description = "Calls `GET /users/{id}` to fetch a single Pylon user by ID."
+    description = """
+        Calls `GET /users/{id}` to fetch a single Pylon user by ID.
+        """
 )
 @Plugin(
     examples = {
         @Example(
-            title = "Fetch a Pylon user, for example an issue's assignee",
+            title = "Resolve the assignee of an issue (the issue must have an assignee)",
             full = true,
             code = """
-                id: get_pylon_user
+                id: get_pylon_issue_assignee
                 namespace: company.team
 
                 inputs:
-                  - id: user_id
+                  - id: issue_id
                     type: STRING
 
                 tasks:
-                  - id: get_user
+                  - id: get_issue
+                    type: io.kestra.plugin.pylon.issue.Get
+                    apiToken: "{{ secret('PYLON_API_TOKEN') }}"
+                    issueId: "{{ inputs.issue_id }}"
+
+                  - id: get_assignee
                     type: io.kestra.plugin.pylon.user.Get
                     apiToken: "{{ secret('PYLON_API_TOKEN') }}"
-                    userId: "{{ inputs.user_id }}"
+                    userId: "{{ outputs.get_issue.issue.assignee.id }}"
 
-                  - id: log_user
+                  - id: log_assignee
                     type: io.kestra.plugin.core.log.Log
-                    message: "User {{ outputs.get_user.userId }}: {{ outputs.get_user.user.name }}"
+                    message: "Assignee: {{ outputs.get_assignee.user.name }} ({{ outputs.get_assignee.user.email }})"
                 """
         )
     }
 )
 public class Get extends AbstractPylon implements RunnableTask<Get.Output> {
 
-    @Schema(title = "User ID", description = "The Pylon user ID to fetch, for example an issue's `assignee.id`.")
+    @Schema(
+        title = "User ID",
+        description = """
+            The Pylon user ID to fetch, for example an issue's `assignee.id`.
+            """
+    )
     @NotNull
     @PluginProperty(group = "main")
     private Property<String> userId;
@@ -71,8 +83,8 @@ public class Get extends AbstractPylon implements RunnableTask<Get.Output> {
 
         try (var client = client(runContext)) {
             var user = client.getForData(
-                "/users/" + PylonClient.encodePathSegment(rUserId),
-                "get Pylon user '" + rUserId + "'"
+                "/users/%s".formatted(PylonClient.encodePathSegment(rUserId)),
+                "get Pylon user '%s'".formatted(rUserId)
             );
 
             return Output.builder()
@@ -85,10 +97,20 @@ public class Get extends AbstractPylon implements RunnableTask<Get.Output> {
     @Builder
     @Getter
     public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "User", description = "Full Pylon user object as returned by the API.")
+        @Schema(
+            title = "User",
+            description = """
+                Full Pylon user object as returned by the API.
+                """
+        )
         private final Map<String, Object> user;
 
-        @Schema(title = "User ID", description = "Pylon-assigned identifier of the user.")
+        @Schema(
+            title = "User ID",
+            description = """
+                Pylon-assigned identifier of the user.
+                """
+        )
         private final String userId;
     }
 }

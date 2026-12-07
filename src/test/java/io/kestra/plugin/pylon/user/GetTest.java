@@ -55,7 +55,7 @@ class GetTest {
         var task = task(wireMockRuntimeInfo, "missing-user");
         var runContext = runContextFactory.of(Map.of());
 
-        var ex = assertThrows(Exception.class, () -> task.run(runContext));
+        var ex = assertThrows(IllegalStateException.class, () -> task.run(runContext));
         assertThat(ex.getMessage(), containsString("404"));
         assertThat(ex.getMessage(), containsString("missing-user"));
         assertThat(ex.getMessage(), containsString("user not found"));
