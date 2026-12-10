@@ -3,7 +3,9 @@ package io.kestra.plugin.pylon;
 import io.kestra.core.models.annotations.PluginProperty;
 import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.Task;
+import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
+import io.kestra.core.serializers.FileSerde;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
 import lombok.Builder;
@@ -12,6 +14,15 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
+
+import java.io.BufferedOutputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Connection base class for every Pylon task. A {@link io.kestra.core.models.triggers.AbstractTrigger}
@@ -60,5 +71,55 @@ public abstract class AbstractPylon extends Task {
         var rBaseUrl = runContext.render(this.baseUrl).as(String.class).orElse(DEFAULT_BASE_URL);
 
         return PylonClient.connect(runContext, rBaseUrl, rApiToken);
+    }
+
+    /** Fetches only the first page, without following the cursor. */
+    @FunctionalInterface
+    protected interface FirstPage {
+        PylonClient.ListPage get() throws Exception;
+    }
+
+    /** Walks every cursor page, handing each one to the consumer. */
+    @FunctionalInterface
+    protected interface PageWalker {
+        void walk(Consumer<List<Map<String, Object>>> consumer) throws Exception;
+    }
+
+    /** Applies {@code fetchType} to a paged Pylon listing: first row, all rows, ION file in storage, or nothing. */
+    protected FetchOutput fetch(RunContext runContext, FetchType fetchType, FirstPage firstPage, PageWalker walker) throws Exception {
+        var output = FetchOutput.builder();
+
+        switch (fetchType) {
+            case FETCH_ONE -> {
+                var page = firstPage.get();
+                var first = page.data().isEmpty() ? null : page.data().getFirst();
+                output.row(first).size(first == null ? 0L : 1L);
+            }
+            case FETCH -> {
+                var rows = new ArrayList<Map<String, Object>>();
+                walker.walk(rows::addAll);
+                output.rows(rows).size((long) rows.size());
+            }
+            case STORE -> {
+                var tempFile = runContext.workingDir().createTempFile(".ion").toFile();
+                var count = new long[]{0};
+                try (var fileOutput = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE)) {
+                    walker.walk(rows -> {
+                        rows.forEach(row -> {
+                            try {
+                                FileSerde.write(fileOutput, row);
+                            } catch (IOException e) {
+                                throw new UncheckedIOException(e);
+                            }
+                        });
+                        count[0] += rows.size();
+                    });
+                }
+                output.uri(runContext.storage().putFile(tempFile)).size(count[0]);
+            }
+            case NONE -> output.size(0L);
+        }
+
+        return output.build();
     }
 }

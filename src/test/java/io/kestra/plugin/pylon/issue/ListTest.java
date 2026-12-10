@@ -11,8 +11,7 @@ import io.kestra.core.serializers.FileSerde;
 import jakarta.inject.Inject;
 import org.junit.jupiter.api.Test;
 
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Map;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
@@ -131,10 +130,9 @@ class ListTest {
         assertThat(output.getUri(), notNullValue());
         assertThat(output.getSize(), is(2L));
 
-        java.util.List<Map> rows;
-        try (var inputStream = runContext.storage().getFile(output.getUri());
-             var reader = new InputStreamReader(inputStream, StandardCharsets.UTF_8)) {
-            rows = FileSerde.readAll(reader, Map.class).collectList().block();
+        var rows = new ArrayList<Object>();
+        try (var inputStream = runContext.storage().getFile(output.getUri())) {
+            FileSerde.read(inputStream, rows::add);
         }
         assertThat(rows, hasSize(2));
     }

@@ -48,7 +48,7 @@
 ## What
 
 - Provides plugin components under `io.kestra.plugin.pylon` (`AbstractPylon`, `PylonClient`) and
-  `io.kestra.plugin.pylon.issue` (`List`, `Get`, `Create`, `Update`, `Reply`, `AddNote`, `Trigger`), and
+  `io.kestra.plugin.pylon.issue` (`List`, `Search`, `Get`, `Create`, `Update`, `Reply`, `AddNote`, `Trigger`), and
   `io.kestra.plugin.pylon.user` (`Get`).
 
 ## Documentation

@@ -4,7 +4,7 @@
 
 - Provides plugin components under `io.kestra.plugin.pylon`, `io.kestra.plugin.pylon.issue` and
   `io.kestra.plugin.pylon.user`.
-- Manages Pylon support issues (tickets): list, get, create, update, reply, add an internal note, and react to
+- Manages Pylon support issues (tickets): list, search, get, create, update, reply, add an internal note, and react to
   new or updated issues via a polling trigger. Fetches Pylon users by ID.
 
 ## Why
@@ -24,7 +24,7 @@
 Single-module plugin. Source packages under `io.kestra.plugin`:
 
 - `pylon` — `AbstractPylon` (connection properties + shared HTTP helper) and `PylonClient` (bearer-token auth,
-  `data`-envelope unwrapping, `/issues` cursor pagination, non-2xx error mapping).
+  `data`-envelope unwrapping, `GET /issues` and `POST /issues/search` cursor pagination, non-2xx error mapping).
 - `pylon.issue` — ticket management tasks and the polling trigger.
 - `pylon.user` — Pylon user lookup.
 
@@ -36,6 +36,7 @@ Infrastructure dependencies: none — Pylon is a hosted SaaS with no self-hosted
 - `io.kestra.plugin.pylon.PylonClient` — shared HTTP call logic, used by tasks (via `AbstractPylon`) and by the
   trigger directly (a trigger cannot extend `Task`).
 - `io.kestra.plugin.pylon.issue.List` — `GET /issues`, `fetchType`-based (`FETCH`/`FETCH_ONE`/`STORE`/`NONE`).
+- `io.kestra.plugin.pylon.issue.Search` — `POST /issues/search`, pass-through `filter` map, `fetchType`-based.
 - `io.kestra.plugin.pylon.issue.Get` — `GET /issues/{id}`.
 - `io.kestra.plugin.pylon.issue.Create` — `POST /issues`.
 - `io.kestra.plugin.pylon.issue.Update` — `PATCH /issues/{id}`.
@@ -53,6 +54,7 @@ plugin-pylon/
 │   ├── PylonClient.java
 │   ├── issue/
 │   │   ├── List.java
+│   │   ├── Search.java
 │   │   ├── Get.java
 │   │   ├── Create.java
 │   │   ├── Update.java

@@ -7,8 +7,8 @@ import io.kestra.core.models.property.Property;
 import io.kestra.core.models.tasks.RunnableTask;
 import io.kestra.core.models.tasks.common.FetchType;
 import io.kestra.core.runners.RunContext;
-import io.kestra.core.serializers.FileSerde;
 import io.kestra.plugin.pylon.AbstractPylon;
+import io.kestra.plugin.pylon.FetchOutput;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -19,14 +19,8 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 
-import java.io.BufferedOutputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
 
 @SuperBuilder
 @ToString
@@ -58,7 +52,7 @@ import java.util.Map;
         )
     }
 )
-public class List extends AbstractPylon implements RunnableTask<List.Output> {
+public class List extends AbstractPylon implements RunnableTask<FetchOutput> {
 
     private static final int DEFAULT_LIMIT = 20000;
     private static final Duration DEFAULT_WINDOW = Duration.ofDays(1);
@@ -94,7 +88,7 @@ public class List extends AbstractPylon implements RunnableTask<List.Output> {
     private Property<FetchType> fetchType = Property.ofValue(FetchType.STORE);
 
     @Override
-    public Output run(RunContext runContext) throws Exception {
+    public FetchOutput run(RunContext runContext) throws Exception {
         var logger = runContext.logger();
         var rFetchType = runContext.render(this.fetchType).as(FetchType.class).orElse(FetchType.STORE);
         var rLimit = runContext.render(this.limit).as(Integer.class).orElse(DEFAULT_LIMIT);
@@ -103,56 +97,13 @@ public class List extends AbstractPylon implements RunnableTask<List.Output> {
 
         logger.info("Listing Pylon issues between {} and {} (fetchType={})", rStartTime, rEndTime, rFetchType);
 
-        var output = Output.builder();
-
+        var action = "list Pylon issues";
         try (var client = client(runContext)) {
-            switch (rFetchType) {
-                case FETCH_ONE -> {
-                    var page = client.firstIssuesPage(rStartTime, rEndTime, rLimit, "list Pylon issues");
-                    var first = page.data().isEmpty() ? null : page.data().getFirst();
-                    output.row(first).size(first == null ? 0L : 1L);
-                }
-                case FETCH -> {
-                    var rows = client.listAllIssues(rStartTime, rEndTime, rLimit, "list Pylon issues");
-                    output.rows(rows).size((long) rows.size());
-                }
-                case STORE -> {
-                    var tempFile = runContext.workingDir().createTempFile(".ion").toFile();
-                    var count = new long[]{0};
-                    try (var fileOutput = new BufferedOutputStream(new FileOutputStream(tempFile), FileSerde.BUFFER_SIZE)) {
-                        client.walkIssues(rStartTime, rEndTime, rLimit, "list Pylon issues", rows -> {
-                            rows.forEach(row -> {
-                                try {
-                                    FileSerde.write(fileOutput, row);
-                                } catch (IOException e) {
-                                    throw new UncheckedIOException(e);
-                                }
-                            });
-                            count[0] += rows.size();
-                        });
-                    }
-                    output.uri(runContext.storage().putFile(tempFile)).size(count[0]);
-                }
-                case NONE -> output.size(0L);
-            }
+            return fetch(
+                runContext, rFetchType,
+                () -> client.firstIssuesPage(rStartTime, rEndTime, rLimit, action),
+                consumer -> client.walkIssues(rStartTime, rEndTime, rLimit, action, consumer)
+            );
         }
-
-        return output.build();
-    }
-
-    @Builder
-    @Getter
-    public static class Output implements io.kestra.core.models.tasks.Output {
-        @Schema(title = "First row of fetched data", description = "Only populated when fetchType is FETCH_ONE.")
-        private final Map<String, Object> row;
-
-        @Schema(title = "List of all fetched rows", description = "Only populated when fetchType is FETCH.")
-        private final java.util.List<Map<String, Object>> rows;
-
-        @Schema(title = "URI of stored results", description = "Only populated when fetchType is STORE; file is stored in internal storage using ION format.")
-        private final URI uri;
-
-        @Schema(title = "Number of issues fetched")
-        private final Long size;
     }
 }
